@@ -1,0 +1,19 @@
+(function(g){
+'use strict';
+const VERSION='1.1.0';
+const BASE={US:{name:'United States','2Y':3.55,'5Y':3.72,'10Y':4.05,'30Y':4.62},DE:{name:'Germany','2Y':2.05,'5Y':2.28,'10Y':2.62,'30Y':3.08},IT:{name:'Italy','2Y':2.38,'5Y':2.72,'10Y':3.42,'30Y':4.05},GB:{name:'United Kingdom','2Y':3.62,'5Y':3.78,'10Y':4.32,'30Y':5.12},JP:{name:'Japan','2Y':0.82,'5Y':1.18,'10Y':1.63,'30Y':3.08}};
+const TENORS=['2Y','5Y','10Y','30Y'];
+function hash(s){let h=2166136261>>>0;for(const c of String(s)){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
+function rng(seed){let x=hash(seed)||1;return()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return(x>>>0)/4294967296}}
+function businessDates(end,n){let d=new Date((end||'2026-08-27')+'T12:00:00Z'),a=[];while(a.length<n){let day=d.getUTCDay();if(day!==0&&day!==6)a.push(d.toISOString().slice(0,10));d.setUTCDate(d.getUTCDate()-1)}return a.reverse()}
+function shock(sc,m,t,p){let x=0;const short=t==='2Y'?1:t==='5Y'?.75:t==='10Y'?.45:.25;const long=1-short;
+ switch(sc){case'rate-shock':x=1.25*p;break;case'curve-inversion':x=(short*1.55-long*.75)*p;break;case'bear-steepening':x=(.35+long*1.25)*p;break;case'bull-steepening':x=(-1.25+long*.85)*p;break;case'flight-to-safety':x=(m==='US'||m==='DE'||m==='JP'?-1.05:(m==='IT'?.55:-.45))*p;break;case'sovereign-spread-widening':x=(m==='IT'?1.65:m==='DE'?-.25:.05)*p;break;case'negative-yield':x=(m==='DE'||m==='JP'?-3.0:-.7)*p;break;case'central-bank-surprise':x=(-.8*short-.15*long)*p;break;case'liquidity-stress':x=(.35+long*.8+(m==='IT'?.55:0))*p;break;}return x}
+function generate(o={}){const scenario=o.scenario||'rate-shock',days=Math.max(1,+o.days||60),markets=(o.markets&&o.markets.length?o.markets:['US','DE','IT']).filter(x=>BASE[x]),tenors=(o.tenors&&o.tenors.length?o.tenors:TENORS).filter(x=>TENORS.includes(x)),seed=String(o.seed||'bondstats-001'),dates=businessDates(o.endDate||'2026-08-27',days),r=rng(seed+'|'+scenario),records=[];let prev={};
+ dates.forEach((date,i)=>{let p=days===1?1:i/(days-1);markets.forEach(m=>tenors.forEach(t=>{let key=m+'|'+t,base=BASE[m][t],noise=o.noise===false?0:(r()-.5)*.035,value=base+shock(scenario,m,t,p)+noise;let missing=(+o.missingRate||0)>0&&r()<+o.missingRate;let freq=o.mixedFrequency&&m===markets[markets.length-1]&&i%10===0?'monthly':'daily';let stale=o.staleMarket===m?35:0;let val=missing?null:+value.toFixed(4);let ch=val==null||prev[key]==null?null:+((val-prev[key])*100).toFixed(2);records.push({market:m,marketName:BASE[m].name,tenor:t,date,value:val,changeBps:ch,frequency:freq,stalenessDays:stale,synthetic:true,scenario});if(val!=null)prev[key]=val}))});
+ return {meta:{generator:'BondStats Scenario Engine',version:VERSION,scenario,seed,days,endDate:dates.at(-1),markets,tenors,synthetic:true},records};}
+function validate(d){let errors=[];if(!d||!d.meta||!Array.isArray(d.records))errors.push('Invalid dataset shape');else{for(const r of d.records){if(!BASE[r.market])errors.push('Unknown market '+r.market);if(!TENORS.includes(r.tenor))errors.push('Unknown tenor '+r.tenor);if(r.synthetic!==true)errors.push('Synthetic flag missing');if(r.value!==null&&!Number.isFinite(r.value))errors.push('Non-finite value')}}return{pass:errors.length===0,errors}}
+function toCSV(d){const cols=['market','marketName','tenor','date','value','changeBps','frequency','stalenessDays','synthetic','scenario'];const q=v=>v==null?'':('"'+String(v).replaceAll('"','""')+'"');return cols.join(',')+'\n'+d.records.map(r=>cols.map(c=>q(r[c])).join(',')).join('\n')}
+function toJS(d){return 'export const bondStatsScenario = '+JSON.stringify(d,null,2)+';\n'}
+function summarize(d){let vals=d.records.map(x=>x.changeBps).filter(Number.isFinite);return{records:d.records.length,markets:new Set(d.records.map(x=>x.market)).size,maxAbsMoveBps:vals.length?Math.max(...vals.map(Math.abs)):0}}
+g.BondStatsScenario={VERSION,BASE,TENORS,generate,validate,toCSV,toJS,summarize};
+})(window);
